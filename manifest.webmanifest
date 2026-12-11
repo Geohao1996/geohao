@@ -1,0 +1,13 @@
+{
+  "name": "精美 Geohao",
+  "short_name": "Geohao",
+  "description": "現場拍攝、白板浮水印及專案紀錄",
+  "lang": "zh-Hant-TW",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#101815",
+  "theme_color": "#101815",
+  "icons": [{"src": "./geohao-icon.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any"}]
+}

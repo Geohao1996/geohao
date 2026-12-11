@@ -1,0 +1,159 @@
+const DATABASE = 'geohao-browser-records';
+const VERSION = 1;
+let databasePromise;
+
+function storageError(cause) {
+  const name = cause && cause.name;
+  if (name === 'QuotaExceededError') {
+    return new Error('裝置的網站儲存空間不足，請先匯出紀錄、釋出空間，再試一次。');
+  }
+  return new Error('無法存取 Geohao 的裝置儲存空間。請確認 Safari 允許儲存網站資料後再試。');
+}
+
+function openDatabase() {
+  if (databasePromise) return databasePromise;
+
+  databasePromise = new Promise((resolve, reject) => {
+    if (!window.indexedDB) {
+      reject(storageError());
+      return;
+    }
+
+    const request = window.indexedDB.open(DATABASE, VERSION);
+    let blocked = false;
+    request.onupgradeneeded = () => {
+      const database = request.result;
+      database.createObjectStore('projects', { keyPath: 'id' });
+      database.createObjectStore('preferences', { keyPath: 'key' });
+      database.createObjectStore('records', { keyPath: 'id' });
+      database.createObjectStore('recordSummaries', { keyPath: 'id' })
+        .createIndex('projectId', 'projectId');
+    };
+    request.onerror = () => reject(storageError(request.error));
+    request.onblocked = () => {
+      blocked = true;
+      reject(new Error('Geohao 的資料正在由另一個分頁使用。請關閉其他 Geohao 分頁後再試。'));
+    };
+    request.onsuccess = () => {
+      const database = request.result;
+      if (blocked) {
+        database.close();
+        return;
+      }
+      database.onversionchange = () => {
+        database.close();
+        databasePromise = undefined;
+      };
+      database.addEventListener('close', () => { databasePromise = undefined; });
+      resolve(database);
+    };
+  }).catch(error => {
+    databasePromise = undefined;
+    throw error;
+  });
+
+  return databasePromise;
+}
+
+async function transaction(stores, mode, work) {
+  const database = await openDatabase();
+  return new Promise((resolve, reject) => {
+    let result;
+    const tx = database.transaction(stores, mode);
+    tx.oncomplete = () => resolve(result);
+    tx.onabort = () => reject(storageError(tx.error));
+
+    try {
+      work(tx, value => { result = value; });
+    } catch (error) {
+      tx.abort();
+      reject(storageError(error));
+    }
+  });
+}
+
+function read(stores, query) {
+  return transaction(stores, 'readonly', (tx, done) => {
+    const request = query(tx);
+    request.onsuccess = () => done(request.result);
+  });
+}
+
+function newestFirst(items, dateField) {
+  return items.sort((a, b) => {
+    const timeA = new Date(a[dateField]).getTime() || 0;
+    const timeB = new Date(b[dateField]).getTime() || 0;
+    return timeB - timeA;
+  });
+}
+
+export const store = {
+  async listProjects() {
+    const projects = await read(['projects'], tx => tx.objectStore('projects').getAll());
+    return newestFirst(projects, 'updatedAt');
+  },
+
+  saveProject(project) {
+    return transaction(['projects'], 'readwrite', (tx, done) => {
+      tx.objectStore('projects').put(project);
+      done(project);
+    });
+  },
+
+  async getPreference(key) {
+    const entry = await read(['preferences'], tx => tx.objectStore('preferences').get(key));
+    return entry ? entry.value : undefined;
+  },
+
+  setPreference(key, value) {
+    return transaction(['preferences'], 'readwrite', tx => {
+      tx.objectStore('preferences').put({ key, value });
+    });
+  },
+
+  updateDraft(projectId, draft) {
+    return transaction(['projects'], 'readwrite', (tx, done) => {
+      const projects = tx.objectStore('projects');
+      const request = projects.get(projectId);
+      request.onsuccess = () => {
+        if (!request.result) return;
+        const project = { ...request.result, board: draft };
+        projects.put(project);
+        done(project);
+      };
+    });
+  },
+
+  async listRecords(projectId) {
+    const records = await read(['recordSummaries'], tx => {
+      const summaries = tx.objectStore('recordSummaries');
+      return projectId === undefined ? summaries.getAll() : summaries.index('projectId').getAll(projectId);
+    });
+    return newestFirst(records, 'createdAt');
+  },
+
+  getRecord(id) {
+    return read(['records'], tx => tx.objectStore('records').get(id));
+  },
+
+  saveRecord(record) {
+    const { original, stamped, board, ...summary } = record;
+    summary.hasOriginal = Boolean(original);
+    summary.hasStamped = Boolean(stamped);
+    summary.originalType = original && original.type;
+    summary.stampedType = stamped && stamped.type;
+
+    return transaction(['records', 'recordSummaries'], 'readwrite', (tx, done) => {
+      tx.objectStore('records').put(record);
+      tx.objectStore('recordSummaries').put(summary);
+      done(record);
+    });
+  },
+
+  deleteRecord(id) {
+    return transaction(['records', 'recordSummaries'], 'readwrite', tx => {
+      tx.objectStore('records').delete(id);
+      tx.objectStore('recordSummaries').delete(id);
+    });
+  },
+};
