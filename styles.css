@@ -439,6 +439,7 @@ h3 { font-size: 1rem; }
 }
 
 .board-preview:active { cursor: grabbing; }
+.board-preview > * { pointer-events: none; }
 
 .board-preview header, .watermark-board header, .live-board header, .board-preview-title, .board-preview-heading {
   display: block;

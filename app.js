@@ -27,7 +27,6 @@ let sheetFocus;
 let sheetCleanup;
 let sheetLocked = false;
 let signaturePad;
-let drag;
 let locationWatch;
 const albumURLs = new Set();
 
@@ -278,7 +277,8 @@ function showProjects() {
     if (state.projects.some(project => project.name === name)) { message("已有同名專案，請改用另一個名稱。", true); return; }
     create.disabled = true;
     try {
-      const project = { id: uid(), name, updatedAt: new Date().toISOString(), board: makeBoard(templates[0]) };
+      const board = makeBoard(templates[0], state.project ? undefined : state.board);
+      const project = { id: uid(), name, updatedAt: new Date().toISOString(), board };
       await store.saveProject(project);
       state.projects.unshift(project);
       await selectProject(project);
@@ -694,6 +694,75 @@ function chooseTab(tab) {
   window.scrollTo(0, 0);
 }
 
+function bindBoardDrag() {
+  const preview = byId("board-preview");
+  const viewfinder = byId("viewfinder");
+  let drag;
+
+  function start(kind, id, x, y) {
+    if (drag || preview.hidden || !state.ready || state.saving) return false;
+    const bounds = preview.getBoundingClientRect();
+    drag = {
+      kind, id, board: state.board, moved: false,
+      offsetX: x - (bounds.left + bounds.width / 2),
+      offsetY: y - (bounds.top + bounds.height / 2),
+    };
+    return true;
+  }
+
+  function move(x, y) {
+    if (drag.board !== state.board || preview.hidden) return;
+    const box = viewfinder.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    const board = drag.board;
+    const halfX = Math.min(0.45, preview.offsetWidth * board.scale / (2 * box.width));
+    const halfY = Math.min(0.45, preview.offsetHeight * board.scale / (2 * box.height));
+    board.x = Math.min(1 - halfX, Math.max(halfX, (x - box.left - drag.offsetX) / box.width));
+    board.y = Math.min(1 - halfY, Math.max(halfY, (y - box.top - drag.offsetY) / box.height));
+    drag.moved = true;
+    positionBoard();
+  }
+
+  const finish = attempt(async () => {
+    const save = drag?.moved && drag.board === state.board;
+    drag = null;
+    if (save) await rememberDraft();
+  });
+  const isPointer = event => drag?.kind === "pointer" && drag.id === event.pointerId;
+  preview.addEventListener("pointerdown", event => {
+    if (event.pointerType === "touch" && "ontouchstart" in window) return;
+    if (event.button === 0) start("pointer", event.pointerId, event.clientX, event.clientY);
+  });
+  window.addEventListener("pointermove", event => {
+    if (!isPointer(event)) return;
+    if (event.buttons) move(event.clientX, event.clientY);
+    else finish();
+  });
+  for (const eventName of ["pointerup", "pointercancel"]) {
+    window.addEventListener(eventName, event => { if (isPointer(event)) finish(); });
+  }
+
+  // Track touch directly so Safari does not have to retain pointer capture on the board.
+  function changedFinger(event) {
+    if (drag?.kind === "touch") return Array.from(event.changedTouches).find(finger => finger.identifier === drag.id);
+  }
+  preview.addEventListener("touchstart", event => {
+    if (event.touches.length !== 1) return;
+    const finger = event.changedTouches[0];
+    if (start("touch", finger.identifier, finger.clientX, finger.clientY) && event.cancelable) event.preventDefault();
+  }, { passive: false });
+  window.addEventListener("touchmove", event => {
+    const finger = changedFinger(event);
+    if (!finger) return;
+    if (event.cancelable) event.preventDefault();
+    move(finger.clientX, finger.clientY);
+  }, { passive: false });
+  for (const eventName of ["touchend", "touchcancel"]) {
+    window.addEventListener(eventName, event => { if (changedFinger(event)) finish(); });
+  }
+  window.addEventListener("blur", finish);
+}
+
 function bind() {
   byId("project-switch").addEventListener("click", showProjects);
   byId("album-project").addEventListener("click", showProjects);
@@ -738,27 +807,7 @@ function bind() {
     await withSaving(() => saveCapture(context, original, "photo"));
   }));
 
-  const preview = byId("board-preview");
-  preview.addEventListener("pointerdown", event => {
-    if (!state.project || state.saving) return;
-    drag = event.pointerId;
-    preview.setPointerCapture(drag);
-  });
-  preview.addEventListener("pointermove", event => {
-    if (event.pointerId !== drag) return;
-    const box = byId("viewfinder").getBoundingClientRect();
-    const scale = state.board.scale;
-    const halfX = Math.min(0.45, preview.offsetWidth * scale / (2 * box.width));
-    const halfY = Math.min(0.45, preview.offsetHeight * scale / (2 * box.height));
-    state.board.x = Math.min(1 - halfX, Math.max(halfX, (event.clientX - box.left) / box.width));
-    state.board.y = Math.min(1 - halfY, Math.max(halfY, (event.clientY - box.top) / box.height));
-    positionBoard();
-  });
-  for (const eventName of ["pointerup", "pointercancel"]) preview.addEventListener(eventName, attempt(async event => {
-    if (drag !== event.pointerId) return;
-    drag = null;
-    await rememberDraft();
-  }));
+  bindBoardDrag();
 }
 
 function tick() {
