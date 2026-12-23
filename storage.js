@@ -87,6 +87,31 @@ function newestFirst(items, dateField) {
   });
 }
 
+export function projectTemplateFields(project) {
+  if (project?.templateFields && typeof project.templateFields === "object" && !Array.isArray(project.templateFields)) {
+    return project.templateFields;
+  }
+  const board = project?.board;
+  // The older version stored the layout of the most recently saved board in each project.
+  if (board?.templateId && Array.isArray(board.fields) && board.fields.every(field => typeof field.id === "string")) {
+    return { [board.templateId]: board.fields.map(({ id, label }) => ({ id, label })) };
+  }
+  return {};
+}
+
+function updateProject(projectId, update) {
+  return transaction(['projects'], 'readwrite', (tx, done) => {
+    const projects = tx.objectStore('projects');
+    const request = projects.get(projectId);
+    request.onsuccess = () => {
+      if (!request.result) return;
+      const project = update(request.result);
+      projects.put(project);
+      done(project);
+    };
+  });
+}
+
 export const store = {
   async listProjects() {
     const projects = await read(['projects'], tx => tx.objectStore('projects').getAll());
@@ -112,16 +137,18 @@ export const store = {
   },
 
   updateDraft(projectId, draft) {
-    return transaction(['projects'], 'readwrite', (tx, done) => {
-      const projects = tx.objectStore('projects');
-      const request = projects.get(projectId);
-      request.onsuccess = () => {
-        if (!request.result) return;
-        const project = { ...request.result, board: draft };
-        projects.put(project);
-        done(project);
-      };
-    });
+    return updateProject(projectId, project => ({
+      ...project,
+      templateFields: projectTemplateFields(project),
+      board: draft,
+    }));
+  },
+
+  updateProjectTemplate(projectId, templateId, fields) {
+    return updateProject(projectId, project => ({
+      ...project,
+      templateFields: { ...projectTemplateFields(project), [templateId]: fields },
+    }));
   },
 
   async listRecords(projectId) {

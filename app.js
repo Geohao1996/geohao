@@ -1,6 +1,6 @@
-import { store } from "./storage.js";
+import { store, projectTemplateFields } from "./storage.js?v=2";
 import { boardFieldLabel, openCamera, closeCamera, captureFrame, getLocation, renderPhoto, createSignaturePad, startRecording } from "./imaging.js?v=4";
-import { captureClock, extensionFor, prepareArchive } from "./archive.js?v=4";
+import { captureClock, extensionFor, prepareArchive } from "./archive.js?v=5";
 
 const byId = id => document.getElementById(id);
 const camera = byId("camera-video");
@@ -9,7 +9,7 @@ const sheet = byId("sheet");
 const sheetBody = byId("sheet-body");
 const sheetActions = byId("sheet-actions");
 const contractorLabel = "承攬廠商";
-const templateOverrides = {};
+const legacyTemplateFields = {};
 const templates = [
   ["work", "施工紀錄", ["工程名稱", "施工項目", "說明"], []],
   ["visit", "現場會勘", ["會勘地點", "會勘事項", "現場情形"], []],
@@ -32,8 +32,6 @@ let signaturePad;
 let locationWatch;
 const albumURLs = new Set();
 
-function templatePreference(templateId) { return `templateFields:${templateId}`; }
-
 function defaultFields(template) {
   return [
     ...template[2].map((label, index) => ({ id: `${template[0]}:${index}`, label })),
@@ -41,24 +39,24 @@ function defaultFields(template) {
   ];
 }
 
-function templateFields(template) {
-  return templateOverrides[template[0]] ?? defaultFields(template);
+function templateFields(template, project) {
+  return projectTemplateFields(project)[template[0]] ?? defaultFields(template);
 }
 
-function fieldsForBoard(template, previousFields = []) {
+function fieldsForBoard(template, previousFields = [], project) {
   const defaults = defaultFields(template);
   const values = new Map();
   for (const field of previousFields) {
     const id = field.id ?? defaults.find(entry => entry.label === boardFieldLabel(field.label))?.id;
     if (id) values.set(id, field.value);
   }
-  return templateFields(template).map(field => ({ ...field, value: values.get(field.id) ?? "" }));
+  return templateFields(template, project).map(field => ({ ...field, value: values.get(field.id) ?? "" }));
 }
 
-function makeBoard(template, old = {}) {
+function makeBoard(template, old = {}, project) {
   const [templateId, templateName, , roles] = template;
   const contractor = old.fields?.find(entry => entry.id === "contractor" || (!entry.id && entry.label === contractorLabel));
-  const fields = fieldsForBoard(template, contractor ? [contractor] : []);
+  const fields = fieldsForBoard(template, contractor ? [contractor] : [], project);
   return {
     templateId, templateName, fields,
     signatures: roles.map(role => ({ role, dataURL: null })),
@@ -69,9 +67,9 @@ function makeBoard(template, old = {}) {
 function clone(value) { return JSON.parse(JSON.stringify(value)); }
 
 function boardForProject(project) {
-  const draft = project?.board ? clone(project.board) : makeBoard(templates[0]);
+  const draft = project?.board ? clone(project.board) : makeBoard(templates[0], {}, project);
   const template = templates.find(item => item[0] === draft.templateId);
-  if (template) draft.fields = fieldsForBoard(template, draft.fields);
+  if (template) draft.fields = fieldsForBoard(template, draft.fields, project);
   return draft;
 }
 
@@ -289,7 +287,12 @@ async function rememberDraft() {
   const draft = clone(state.board);
   for (const signature of draft.signatures) signature.dataURL = null;
   const project = await store.updateDraft(state.project.id, draft);
-  if (project) state.projects = state.projects.map(item => item.id === project.id ? project : item);
+  if (project) syncProject(project);
+}
+
+function syncProject(project) {
+  state.projects = state.projects.map(item => item.id === project.id ? project : item);
+  if (state.project?.id === project.id) state.project = project;
 }
 
 async function selectProject(project) {
@@ -323,7 +326,7 @@ function showProjects() {
     create.disabled = true;
     try {
       const board = makeBoard(templates[0], state.project ? undefined : state.board);
-      const project = { id: uid(), name, updatedAt: new Date().toISOString(), board };
+      const project = { id: uid(), name, updatedAt: new Date().toISOString(), board, templateFields: {} };
       await store.saveProject(project);
       state.projects.unshift(project);
       await selectProject(project);
@@ -345,7 +348,7 @@ function showBoardEditor(draft = clone(state.board)) {
   const picker = node("select");
   for (const item of templates) picker.append(option(item[0], item[1]));
   picker.value = draft.templateId;
-  picker.addEventListener("change", () => showBoardEditor(makeBoard(templates.find(item => item[0] === picker.value), draft)));
+  picker.addEventListener("change", () => showBoardEditor(makeBoard(templates.find(item => item[0] === picker.value), draft, state.project)));
   gallery.append(field("白板範本", picker), button("自訂範本欄位", () => showTemplateEditor(draft)));
   for (const entry of draft.fields) {
     const input = node("input");
@@ -383,8 +386,9 @@ function showBoardEditor(draft = clone(state.board)) {
 
 function showTemplateEditor(draft) {
   const template = templates.find(item => item[0] === draft.templateId);
-  if (!template) return;
-  let columns = templateFields(template).map(field => ({ ...field }));
+  const project = state.project;
+  if (!template || !project) return;
+  let columns = templateFields(template, project).map(field => ({ ...field }));
   const rows = node("div", null, "form-grid");
 
   function renderRows() {
@@ -416,7 +420,18 @@ function showTemplateEditor(draft) {
     renderRows();
     rows.lastElementChild.querySelector("input").focus();
   });
-  controls.append(rows, add);
+  const reset = button("恢復預設欄位", () => {
+    columns = defaultFields(template);
+    renderRows();
+  });
+  controls.append(rows, add, reset);
+  const legacy = legacyTemplateFields[template[0]];
+  if (Array.isArray(legacy) && JSON.stringify(legacy) !== JSON.stringify(columns)) {
+    controls.append(button("帶入舊版共用欄位", () => {
+      columns = legacy.map(field => ({ ...field }));
+      renderRows();
+    }));
+  }
   const cancel = button("取消", () => showBoardEditor(draft));
   const save = button("儲存範本", attempt(async () => {
     const fields = columns.map(({ id, label }) => ({ id, label: label.trim() }));
@@ -431,13 +446,14 @@ function showTemplateEditor(draft) {
     lockSheet(true);
     controls.disabled = cancel.disabled = save.disabled = true;
     try {
-      await store.setPreference(templatePreference(template[0]), fields);
-      templateOverrides[template[0]] = fields;
-      if (state.board.templateId === template[0]) {
-        state.board.fields = fieldsForBoard(template, state.board.fields);
+      const updatedProject = await store.updateProjectTemplate(project.id, template[0], fields);
+      if (!updatedProject) throw new Error("找不到要儲存範本的專案。");
+      syncProject(updatedProject);
+      if (state.project?.id === project.id && state.board.templateId === template[0]) {
+        state.board.fields = fieldsForBoard(template, state.board.fields, updatedProject);
         updateBoard();
       }
-      draft.fields = fieldsForBoard(template, draft.fields);
+      draft.fields = fieldsForBoard(template, draft.fields, updatedProject);
     } finally {
       controls.disabled = cancel.disabled = save.disabled = false;
       lockSheet(false);
@@ -446,7 +462,7 @@ function showTemplateEditor(draft) {
     showBoardEditor(draft);
   }), "primary");
   renderRows();
-  const hint = node("p", `此裝置上的「${template[1]}」範本將使用儲存後的欄位。`, "quiet");
+  const hint = node("p", `「${project.name}」專案的「${template[1]}」範本將使用儲存後的欄位。`, "quiet");
   showSheet("自訂範本欄位", [hint, controls], [cancel, save]);
 }
 
@@ -938,10 +954,10 @@ async function initialize() {
   try {
     const [projects, activeId, photoMode, shutterSide, savedFields] = await Promise.all([
       store.listProjects(), store.getPreference("activeProject"), store.getPreference("photoMode"), store.getPreference("shutterSide"),
-      Promise.all(templates.map(template => store.getPreference(templatePreference(template[0])))),
+      Promise.all(templates.map(template => store.getPreference(`templateFields:${template[0]}`))),
     ]);
     templates.forEach((template, index) => {
-      if (Array.isArray(savedFields[index])) templateOverrides[template[0]] = savedFields[index];
+      if (Array.isArray(savedFields[index])) legacyTemplateFields[template[0]] = savedFields[index];
     });
     state.projects = projects;
     state.project = projects.find(project => project.id === activeId) || null;

@@ -1,4 +1,4 @@
-import { store } from "./storage.js";
+import { store } from "./storage.js?v=2";
 import { makeZip } from "./zip.js";
 import { cleanPhoto, renderPhoto } from "./imaging.js?v=4";
 
