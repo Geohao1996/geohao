@@ -1,4 +1,4 @@
-import { store } from "./storage.js?v=2";
+import { store } from "./storage.js?v=3";
 import { makeZip } from "./zip.js";
 import { cleanPhoto, renderPhoto } from "./imaging.js?v=4";
 
@@ -59,7 +59,7 @@ export async function prepareArchive(project, day, summaries, options, progress)
       entries.push({ name: stampedName, data: stamp, date: record.createdAt });
     }
 
-    const row = [record.projectName || project.name, record.dateLabel, video ? "影片" : "照片", originalName, stampedName].map(csvText);
+    const row = [project.name, record.dateLabel, video ? "影片" : "照片", originalName, stampedName].map(csvText);
     if (!options.removeLocation) row.push(record.location ? record.location.latitude.toFixed(6) : "", record.location ? record.location.longitude.toFixed(6) : "");
     rows.push(row.join(","));
   }

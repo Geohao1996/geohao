@@ -542,6 +542,8 @@ h3 { font-size: 1rem; }
 .camera-meta time { font-variant-numeric: tabular-nums; }
 
 .project-list, .date-list, .record-list { display: grid; gap: 9px; }
+.project-list-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: stretch; }
+.project-list-entry .project-list-item { min-width: 0; overflow-wrap: anywhere; }
 .project-list-item, .project-item, .date-item, .date-row, .record-item {
   display: flex;
   align-items: center;

@@ -112,6 +112,24 @@ function updateProject(projectId, update) {
   });
 }
 
+async function writeNamedProject(projectId, name, update) {
+  const result = await transaction(['projects'], 'readwrite', (tx, done) => {
+    const projects = tx.objectStore('projects');
+    const request = projects.getAll();
+    request.onsuccess = () => {
+      if (request.result.some(project => project.id !== projectId && project.name === name)) {
+        done({ duplicate: true });
+        return;
+      }
+      const project = update(request.result.find(item => item.id === projectId));
+      if (project) projects.put(project);
+      done({ project });
+    };
+  });
+  if (result.duplicate) throw new Error("已有同名專案，請改用另一個名稱。");
+  return result.project;
+}
+
 export const store = {
   async listProjects() {
     const projects = await read(['projects'], tx => tx.objectStore('projects').getAll());
@@ -119,10 +137,11 @@ export const store = {
   },
 
   saveProject(project) {
-    return transaction(['projects'], 'readwrite', (tx, done) => {
-      tx.objectStore('projects').put(project);
-      done(project);
-    });
+    return writeNamedProject(project.id, project.name, () => project);
+  },
+
+  renameProject(projectId, name) {
+    return writeNamedProject(projectId, name, project => project && { ...project, name });
   },
 
   async getPreference(key) {

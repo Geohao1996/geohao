@@ -1,5 +1,5 @@
-const cacheName = "geohao-field-v8";
-const shell = ["./", "./styles.css?v=4", "./app.js?v=8", "./imaging.js?v=4", "./storage.js?v=2", "./zip.js", "./archive.js?v=5", "./manifest.webmanifest", "./geohao-icon.png"];
+const cacheName = "geohao-field-v9";
+const shell = ["./", "./styles.css?v=5", "./app.js?v=9", "./imaging.js?v=4", "./storage.js?v=3", "./zip.js", "./archive.js?v=6", "./manifest.webmanifest", "./geohao-icon.png"];
 const scope = self.registration.scope;
 const shellURLs = new Set(shell.map(path => new URL(path, scope).href));
 

@@ -1,6 +1,6 @@
-import { store, projectTemplateFields } from "./storage.js?v=2";
+import { store, projectTemplateFields } from "./storage.js?v=3";
 import { boardFieldLabel, openCamera, closeCamera, captureFrame, getLocation, renderPhoto, createSignaturePad, startRecording } from "./imaging.js?v=4";
-import { captureClock, extensionFor, prepareArchive } from "./archive.js?v=5";
+import { captureClock, extensionFor, prepareArchive } from "./archive.js?v=6";
 
 const byId = id => document.getElementById(id);
 const camera = byId("camera-video");
@@ -335,11 +335,53 @@ function showProjects() {
   }));
   const list = node("div", null, "project-list");
   for (const project of state.projects) {
+    const row = node("div", null, "project-list-entry");
     const item = button(project.name, attempt(() => selectProject(project)));
+    item.classList.add("project-list-item");
     if (state.project && project.id === state.project.id) item.setAttribute("aria-current", "true");
-    list.append(item);
+    const rename = button("編輯名稱", () => showRenameProject(project));
+    rename.setAttribute("aria-label", `編輯「${project.name}」名稱`);
+    row.append(item, rename);
+    list.append(row);
   }
   showSheet("選擇專案", [...(list.childElementCount ? [list] : []), form]);
+}
+
+function showRenameProject(project) {
+  const form = node("form", null, "form-grid");
+  form.id = "rename-project-form";
+  const input = node("input");
+  input.type = "text";
+  input.value = project.name;
+  input.autocomplete = "off";
+  input.maxLength = 80;
+  input.required = true;
+  form.append(field("專案名稱", input));
+  const cancel = button("取消", showProjects);
+  const save = node("button", "儲存名稱", "button button-primary");
+  save.type = "submit";
+  save.setAttribute("form", form.id);
+  form.addEventListener("submit", attempt(async event => {
+    event.preventDefault();
+    const name = input.value.trim();
+    if (!name) { message("請輸入專案名稱。", true); input.focus(); return; }
+    lockSheet(true);
+    input.disabled = cancel.disabled = save.disabled = true;
+    try {
+      const updated = await store.renameProject(project.id, name);
+      if (!updated) throw new Error("找不到要更名的專案。");
+      syncProject(updated);
+      updateHeader();
+    } finally {
+      input.disabled = cancel.disabled = save.disabled = false;
+      lockSheet(false);
+    }
+    message(`專案名稱已更新為「${name}」`);
+    showProjects();
+  }));
+  showSheet("編輯專案名稱", [form], [cancel, save]);
+  input.focus();
+  input.select();
 }
 
 function showBoardEditor(draft = clone(state.board)) {
