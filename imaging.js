@@ -308,11 +308,16 @@ async function drawBoard(ctx, canvas, options, date) {
     fields.push({ label: "座標", value: coordinateLabel(options.location) });
   }
 
-  ctx.font = "400 17px " + fontFamily;
   const rows = fields.map(function (field) {
+    ctx.font = "600 15px " + fontFamily;
+    const label = field.id ? field.label : boardFieldLabel(field.label);
+    const labelLines = measureLines(ctx, label, labelWidth - 10, Infinity);
+    ctx.font = "400 17px " + fontFamily;
+    const lines = measureLines(ctx, String(field.value || "").trim() || "—", valueWidth, 3);
     return {
-      label: boardFieldLabel(field.label),
-      lines: measureLines(ctx, String(field.value || "").trim() || "—", valueWidth, 3)
+      labelLines,
+      lines,
+      height: Math.max(labelLines.length, lines.length) * 22 + 7,
     };
   });
   const signatures = (board.signatures || []).slice(0, 4);
@@ -323,7 +328,7 @@ async function drawBoard(ctx, canvas, options, date) {
   }));
 
   const fieldsHeight = rows.reduce(function (height, row) {
-    return height + row.lines.length * 22 + 7;
+    return height + row.height;
   }, 0);
   const signatureHeight = signatures.length ? 72 : 0;
   const baseHeight = headerHeight + fieldsHeight + signatureHeight + pad * 2;
@@ -363,13 +368,15 @@ async function drawBoard(ctx, canvas, options, date) {
     }
     ctx.fillStyle = "#356452";
     ctx.font = "600 15px " + fontFamily;
-    ctx.fillText(row.label, pad, cursor + 2, labelWidth - 10);
+    row.labelLines.forEach(function (line, index) {
+      ctx.fillText(line, pad, cursor + index * 22 + 2, labelWidth - 10);
+    });
     ctx.fillStyle = ink;
     ctx.font = "400 17px " + fontFamily;
     row.lines.forEach(function (line, index) {
       ctx.fillText(line, pad + labelWidth, cursor + index * 22);
     });
-    cursor += row.lines.length * 22 + 7;
+    cursor += row.height;
   });
 
   if (signatures.length) {

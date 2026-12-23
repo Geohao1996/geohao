@@ -458,6 +458,7 @@ h3 { font-size: 1rem; }
   border-bottom: 1px solid #cfdbd0;
 }
 .board-preview-row:last-child, .watermark-board-row:last-child, .live-board-row:last-child { border-bottom: 0; }
+.board-preview-row > * { min-width: 0; overflow-wrap: anywhere; }
 .board-preview dt, .watermark-board dt, .live-board dt { font-weight: 700; }
 .board-preview dd, .watermark-board dd, .live-board dd { margin: 0; overflow-wrap: anywhere; }
 .board-preview img, .watermark-board img, .live-board img { width: 100%; height: 24px; object-fit: contain; object-position: left center; }
@@ -610,6 +611,9 @@ h3 { font-size: 1rem; }
 .settings-row select { max-width: 55%; }
 
 .field, .form-field { display: grid; gap: 6px; min-width: 0; }
+.template-field-controls { display: grid; gap: 13px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.template-field-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 9px; align-items: center; }
+.template-field-row input { width: 100%; }
 .field > span, .form-field > span, .field > label, .form-field > label { font-weight: 650; color: var(--muted); font-size: .875rem; }
 input:not([type="range"]):not([type="checkbox"]):not([type="file"]), textarea, select {
   padding: 9px 12px;

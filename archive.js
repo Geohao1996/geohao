@@ -1,6 +1,6 @@
 import { store } from "./storage.js";
 import { makeZip } from "./zip.js";
-import { cleanPhoto, renderPhoto } from "./imaging.js?v=3";
+import { cleanPhoto, renderPhoto } from "./imaging.js?v=4";
 
 export function captureClock(value = new Date()) {
   const date = value instanceof Date ? value : new Date(value);

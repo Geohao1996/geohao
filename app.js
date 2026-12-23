@@ -1,6 +1,6 @@
 import { store } from "./storage.js";
-import { boardFieldLabel, openCamera, closeCamera, captureFrame, getLocation, renderPhoto, createSignaturePad, startRecording } from "./imaging.js?v=3";
-import { captureClock, extensionFor, prepareArchive } from "./archive.js?v=3";
+import { boardFieldLabel, openCamera, closeCamera, captureFrame, getLocation, renderPhoto, createSignaturePad, startRecording } from "./imaging.js?v=4";
+import { captureClock, extensionFor, prepareArchive } from "./archive.js?v=4";
 
 const byId = id => document.getElementById(id);
 const camera = byId("camera-video");
@@ -9,6 +9,7 @@ const sheet = byId("sheet");
 const sheetBody = byId("sheet-body");
 const sheetActions = byId("sheet-actions");
 const contractorLabel = "承攬廠商";
+const templateOverrides = {};
 const templates = [
   ["work", "施工紀錄", ["工程名稱", "施工項目", "說明"], []],
   ["visit", "現場會勘", ["會勘地點", "會勘事項", "現場情形"], []],
@@ -31,10 +32,33 @@ let signaturePad;
 let locationWatch;
 const albumURLs = new Set();
 
+function templatePreference(templateId) { return `templateFields:${templateId}`; }
+
+function defaultFields(template) {
+  return [
+    ...template[2].map((label, index) => ({ id: `${template[0]}:${index}`, label })),
+    { id: "contractor", label: contractorLabel },
+  ];
+}
+
+function templateFields(template) {
+  return templateOverrides[template[0]] ?? defaultFields(template);
+}
+
+function fieldsForBoard(template, previousFields = []) {
+  const defaults = defaultFields(template);
+  const values = new Map();
+  for (const field of previousFields) {
+    const id = field.id ?? defaults.find(entry => entry.label === boardFieldLabel(field.label))?.id;
+    if (id) values.set(id, field.value);
+  }
+  return templateFields(template).map(field => ({ ...field, value: values.get(field.id) ?? "" }));
+}
+
 function makeBoard(template, old = {}) {
-  const [templateId, templateName, labels, roles] = template;
-  const fields = labels.map(label => ({ label, value: "" }));
-  fields.push({ label: contractorLabel, value: old.fields?.find(entry => entry.label === contractorLabel)?.value ?? "" });
+  const [templateId, templateName, , roles] = template;
+  const contractor = old.fields?.find(entry => entry.id === "contractor" || (!entry.id && entry.label === contractorLabel));
+  const fields = fieldsForBoard(template, contractor ? [contractor] : []);
   return {
     templateId, templateName, fields,
     signatures: roles.map(role => ({ role, dataURL: null })),
@@ -46,10 +70,8 @@ function clone(value) { return JSON.parse(JSON.stringify(value)); }
 
 function boardForProject(project) {
   const draft = project?.board ? clone(project.board) : makeBoard(templates[0]);
-  for (const field of draft.fields) field.label = boardFieldLabel(field.label);
-  if (!draft.fields.some(field => field.label === contractorLabel)) {
-    draft.fields.push({ label: contractorLabel, value: "" });
-  }
+  const template = templates.find(item => item[0] === draft.templateId);
+  if (template) draft.fields = fieldsForBoard(template, draft.fields);
   return draft;
 }
 
@@ -196,11 +218,28 @@ function updateBoard() {
   positionBoard();
 }
 
+function previewGeometry(preview, viewfinder) {
+  const box = viewfinder.getBoundingClientRect();
+  if (!box.width || !box.height || !preview.offsetWidth || !preview.offsetHeight) {
+    return { box, scale: state.board.scale, halfX: 0, halfY: 0 };
+  }
+  const scale = Math.min(state.board.scale, box.width * 0.9 / preview.offsetWidth, box.height * 0.9 / preview.offsetHeight);
+  return {
+    box, scale,
+    halfX: preview.offsetWidth * scale / (2 * box.width),
+    halfY: preview.offsetHeight * scale / (2 * box.height),
+  };
+}
+
+function constrainBoardCoordinate(value, half) {
+  return Math.min(1 - half, Math.max(half, value));
+}
+
 function positionBoard() {
   const preview = byId("board-preview");
-  const { x, y, scale } = state.board;
-  preview.style.setProperty("--board-x", `${x * 100}%`);
-  preview.style.setProperty("--board-y", `${y * 100}%`);
+  const { scale, halfX, halfY } = previewGeometry(preview, byId("viewfinder"));
+  preview.style.setProperty("--board-x", `${constrainBoardCoordinate(state.board.x, halfX) * 100}%`);
+  preview.style.setProperty("--board-y", `${constrainBoardCoordinate(state.board.y, halfY) * 100}%`);
   preview.style.setProperty("--board-scale", scale);
 }
 
@@ -307,7 +346,7 @@ function showBoardEditor(draft = clone(state.board)) {
   for (const item of templates) picker.append(option(item[0], item[1]));
   picker.value = draft.templateId;
   picker.addEventListener("change", () => showBoardEditor(makeBoard(templates.find(item => item[0] === picker.value), draft)));
-  gallery.append(field("白板範本", picker));
+  gallery.append(field("白板範本", picker), button("自訂範本欄位", () => showTemplateEditor(draft)));
   for (const entry of draft.fields) {
     const input = node("input");
     input.type = "text";
@@ -340,6 +379,75 @@ function showBoardEditor(draft = clone(state.board)) {
     updateBoard();
     closeSheet();
   }), "primary")]);
+}
+
+function showTemplateEditor(draft) {
+  const template = templates.find(item => item[0] === draft.templateId);
+  if (!template) return;
+  let columns = templateFields(template).map(field => ({ ...field }));
+  const rows = node("div", null, "form-grid");
+
+  function renderRows() {
+    rows.replaceChildren();
+    columns.forEach((column, index) => {
+      const row = node("div", null, "template-field-row");
+      const input = node("input");
+      input.type = "text";
+      input.value = column.label;
+      input.maxLength = 60;
+      input.placeholder = "輸入欄位名稱";
+      input.setAttribute("aria-label", `欄位名稱 ${index + 1}`);
+      input.addEventListener("input", () => { column.label = input.value; });
+      const remove = button("刪除", () => {
+        columns = columns.filter(entry => entry.id !== column.id);
+        renderRows();
+        (rows.children[index]?.querySelector("input") ?? add).focus();
+      }, "danger");
+      remove.setAttribute("aria-label", `刪除欄位 ${index + 1}`);
+      row.append(input, remove);
+      rows.append(row);
+    });
+    if (!columns.length) rows.append(node("p", "目前沒有欄位，可新增欄位。", "quiet"));
+  }
+
+  const controls = node("fieldset", null, "template-field-controls");
+  const add = button("新增欄位", () => {
+    columns.push({ id: uid(), label: "" });
+    renderRows();
+    rows.lastElementChild.querySelector("input").focus();
+  });
+  controls.append(rows, add);
+  const cancel = button("取消", () => showBoardEditor(draft));
+  const save = button("儲存範本", attempt(async () => {
+    const fields = columns.map(({ id, label }) => ({ id, label: label.trim() }));
+    if (fields.some(field => !field.label)) {
+      message("請輸入每個欄位的名稱。", true);
+      return;
+    }
+    if (new Set(fields.map(field => field.label)).size !== fields.length) {
+      message("欄位名稱不可重複。", true);
+      return;
+    }
+    lockSheet(true);
+    controls.disabled = cancel.disabled = save.disabled = true;
+    try {
+      await store.setPreference(templatePreference(template[0]), fields);
+      templateOverrides[template[0]] = fields;
+      if (state.board.templateId === template[0]) {
+        state.board.fields = fieldsForBoard(template, state.board.fields);
+        updateBoard();
+      }
+      draft.fields = fieldsForBoard(template, draft.fields);
+    } finally {
+      controls.disabled = cancel.disabled = save.disabled = false;
+      lockSheet(false);
+    }
+    message("已儲存自訂範本");
+    showBoardEditor(draft);
+  }), "primary");
+  renderRows();
+  const hint = node("p", `此裝置上的「${template[1]}」範本將使用儲存後的欄位。`, "quiet");
+  showSheet("自訂範本欄位", [hint, controls], [cancel, save]);
 }
 
 function showSignature(draft, signature) {
@@ -697,6 +805,7 @@ function chooseTab(tab) {
   }
   if (tab === "album" && state.ready) refreshAlbum().catch(report);
   else { ++state.albumVersion; clearAlbumURLs(); }
+  if (tab === "camera") positionBoard();
   window.scrollTo(0, 0);
 }
 
@@ -718,13 +827,11 @@ function bindBoardDrag() {
 
   function move(x, y) {
     if (drag.board !== state.board || preview.hidden) return;
-    const box = viewfinder.getBoundingClientRect();
+    const { box, halfX, halfY } = previewGeometry(preview, viewfinder);
     if (!box.width || !box.height) return;
     const board = drag.board;
-    const halfX = Math.min(0.45, preview.offsetWidth * board.scale / (2 * box.width));
-    const halfY = Math.min(0.45, preview.offsetHeight * board.scale / (2 * box.height));
-    board.x = Math.min(1 - halfX, Math.max(halfX, (x - box.left - drag.offsetX) / box.width));
-    board.y = Math.min(1 - halfY, Math.max(halfY, (y - box.top - drag.offsetY) / box.height));
+    board.x = constrainBoardCoordinate((x - box.left - drag.offsetX) / box.width, halfX);
+    board.y = constrainBoardCoordinate((y - box.top - drag.offsetY) / box.height, halfY);
     drag.moved = true;
     positionBoard();
   }
@@ -786,6 +893,7 @@ function bind() {
     if (document.hidden) { stopPreview(); stopLocationWatch(); }
     else watchLocation();
   });
+  window.addEventListener("resize", positionBoard);
   for (const tab of document.querySelectorAll("[data-tab]")) tab.addEventListener("click", () => chooseTab(tab.dataset.tab));
   for (const tab of document.querySelectorAll("[data-capture-mode]")) tab.addEventListener("click", () => {
     state.captureMode = tab.dataset.captureMode;
@@ -828,9 +936,13 @@ async function initialize() {
   tick();
   setInterval(tick, 1000);
   try {
-    const [projects, activeId, photoMode, shutterSide] = await Promise.all([
+    const [projects, activeId, photoMode, shutterSide, savedFields] = await Promise.all([
       store.listProjects(), store.getPreference("activeProject"), store.getPreference("photoMode"), store.getPreference("shutterSide"),
+      Promise.all(templates.map(template => store.getPreference(templatePreference(template[0])))),
     ]);
+    templates.forEach((template, index) => {
+      if (Array.isArray(savedFields[index])) templateOverrides[template[0]] = savedFields[index];
+    });
     state.projects = projects;
     state.project = projects.find(project => project.id === activeId) || null;
     state.board = boardForProject(state.project);
