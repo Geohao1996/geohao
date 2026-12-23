@@ -8,6 +8,7 @@ const fileInput = byId("camera-file");
 const sheet = byId("sheet");
 const sheetBody = byId("sheet-body");
 const sheetActions = byId("sheet-actions");
+const contractorLabel = "承攬廠商";
 const templates = [
   ["work", "施工紀錄", ["工程名稱", "施工項目", "說明"], []],
   ["visit", "現場會勘", ["會勘地點", "會勘事項", "現場情形"], []],
@@ -32,8 +33,10 @@ const albumURLs = new Set();
 
 function makeBoard(template, old = {}) {
   const [templateId, templateName, labels, roles] = template;
+  const fields = labels.map(label => ({ label, value: "" }));
+  fields.push({ label: contractorLabel, value: old.fields?.find(entry => entry.label === contractorLabel)?.value ?? "" });
   return {
-    templateId, templateName, fields: labels.map(label => ({ label, value: "" })),
+    templateId, templateName, fields,
     signatures: roles.map(role => ({ role, dataURL: null })),
     showLocation: old.showLocation !== false, x: old.x ?? 0.30, y: old.y ?? 0.74, scale: old.scale ?? 1,
   };
@@ -44,6 +47,9 @@ function clone(value) { return JSON.parse(JSON.stringify(value)); }
 function boardForProject(project) {
   const draft = project?.board ? clone(project.board) : makeBoard(templates[0]);
   for (const field of draft.fields) field.label = boardFieldLabel(field.label);
+  if (!draft.fields.some(field => field.label === contractorLabel)) {
+    draft.fields.push({ label: contractorLabel, value: "" });
+  }
   return draft;
 }
 
